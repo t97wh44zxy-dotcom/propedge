@@ -60,7 +60,7 @@ const REG={};let rid=0;
 const cur=()=>D.S[S],game=id=>cur().games.find(g=>g.id===id),mt=g=>g.away.ab+' @ '+g.home.ab,started=g=>new Date(g.t)<new Date();
 /* Only remaining games (owner asked 2026-12-20): drop games that have started, plus every prop, pick, parlay and ladder option that uses one. Re-checked every minute. */
 function prune(){const now=Date.now(),live=new Set();let n=0;
- for(const s of SP){const c=D.S[s],k0=c.games.length;c.games=c.games.filter(g=>new Date(g.t)>now);n+=k0-c.games.length;c.games.forEach(g=>live.add(g.id))}
+ for(const s of SP){const c=D.S[s],k0=c.games.length;c.games=c.games.filter(g=>new Date(g.t)>now&&day(g.t)===day(now));n+=k0-c.games.length;c.games.forEach(g=>live.add(g.id))}
  for(const s of SP){const c=D.S[s];c.props=c.props.filter(p=>live.has(p.g));for(const k in c.par)c.par[k]=c.par[k].filter(x=>x.legs.every(l=>live.has(l.g)))}
  for(const k in D.lad)D.lad[k]=D.lad[k].filter(o=>new Date(o.t)>now&&(!o.legs||o.legs.every(l=>new Date(l.t)>now)));
  return n}
