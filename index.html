@@ -47,6 +47,7 @@ footer{color:var(--mut);font-size:14px;margin-top:40px;max-width:75ch}
 .ps{display:grid;grid-template-columns:90px minmax(0,1.6fr) 1fr 1fr 1.3fr;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--ln)}
 .ps.hd{color:var(--mut);font-size:13px;padding-top:0}.ps .t{font:700 20px var(--num)}.ps .w{display:flex;flex-direction:column;gap:4px;font-weight:600}.ps .w span{display:flex;align-items:center;gap:8px}.ps .w img{width:26px;height:26px;padding:3px;object-fit:contain;background:#ddd6e3;border-radius:50%}
 .ps b.n{font:700 22px var(--num)}.ps small{display:block;color:var(--mut)}
+.lv{background:var(--pan2);border-radius:8px;min-height:48px;padding:5px 6px;text-align:center;line-height:1.15}.lv b{display:block;font:700 19px/1.1 var(--num)}.lv small{font-size:13px;color:var(--mut)}.lsc{font:700 26px/1 var(--num)!important}.gm .gh .liv{color:#ff9d9d}
 @media(max-width:700px){.ps{grid-template-columns:1fr 1fr 1fr;gap:8px}.ps .t,.ps .w{grid-column:1/-1}.ps.hd{display:none}.ps .t{font-size:16px}}
 @media(max-width:760px){nav{overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}#nav button{flex:0 0 auto;min-width:54px;padding:0 10px;white-space:nowrap}}
 </style></head><body>
@@ -160,12 +161,28 @@ function rentView(){const P=D.rent||{},p=P.pick;if(!p)return '<h1>Rent play</h1>
  <p class="sub" style="margin-top:24px">No bet is a sure thing. Even a ${p.c}% pick loses about ${Math.round(100-p.c)} times out of 100. Never bet money you need for rent.</p>`}
 /* Live scores for the Prediction Spread tab, straight from ESPN (allowed from any site). Refreshes every 60 s while open. */
 const SCORES={};const SPATH={NFL:'football/nfl',NBA:'basketball/nba',NCAAF:'football/college-football',NHL:'hockey/nhl',NCAAB:'basketball/mens-college-basketball'},SQ={NCAAF:'&groups=80&limit=200',NCAAB:'&groups=50&limit=400'};
-async function loadScores(){const d=new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'}).replace(/-/g,'');let ch=false;
+async function loadScores(){const d=new Date(Date.now()-5*36e5).toLocaleDateString('en-CA',{timeZone:'America/New_York'}).replace(/-/g,'');let ch=false; /* the day rolls over at 5 AM ET, so games running past midnight stay live */
  for(const s in SPATH){try{const r=await fetch(`https://site.web.api.espn.com/apis/site/v2/sports/${SPATH[s]}/scoreboard?dates=${d}${SQ[s]||''}`);const j=await r.json();
-  for(const e of j.events||[]){const c=e.competitions[0],T={};c.competitors.forEach(x=>T[x.homeAway]=x);const k=s+e.id,v={state:e.status.type.state,detail:e.status.type.shortDetail,h:+T.home.score||0,a:+T.away.score||0};
+  for(const e of j.events||[]){const c=e.competitions[0],T={};c.competitors.forEach(x=>T[x.homeAway]=x);const k=s+e.id,v={state:e.status.type.state,detail:e.status.type.shortDetail,h:+T.home.score||0,a:+T.away.score||0,tm:[T.away,T.home].map(({team:t})=>({ab:t.abbreviation,n:t.shortDisplayName,full:t.displayName,logo:t.logo||'',c:t.color}))};
    if(JSON.stringify(SCORES[k])!==JSON.stringify(v)){SCORES[k]=v;ch=true}}}catch(err){}}
  if(D.rent&&D.rent.pick)ch=(await loadPick())||ch;
- if(ch&&(V==='spread'||V==='rent'))render()}
+ if(ch&&(V==='spread'||V==='rent'||V==='live'))render();loadLive()}
+/* Live tab (owner asked 2026-12-27): DraftKings in-game spread, total and winner for every sport, from ESPN's "DraftKings - Live Odds" feed (provider 200). A suspended market is missing from the feed and shows as Off.
+   The feed is cached for 15 minutes; the changing _ value skips that cache, and the 20 s step lets visitors share one copy. */
+const LIVE={};let liveAt=0;const liveGames=s=>Object.keys(SCORES).filter(k=>SCORES[k].state==='in'&&k.replace(/\d+$/,'')===s);
+function liveOdds(o){const a=o.awayTeamOdds||{},h=o.homeTeamOdds||{},r={},put=(k,l,x,m,y)=>{if(l!=null&&x&&y)r[k]=[l,x,m,y]};
+ put('sp',o.spread==null?null:-o.spread,a.spreadOdds,o.spread,h.spreadOdds);put('to',o.overUnder,o.overOdds,o.overUnder,o.underOdds);put('ml',0,a.moneyLine,0,h.moneyLine);return r}
+async function loadLive(){if(V!=='live'||document.hidden)return;
+ await Promise.all(liveGames(S).map(async k=>{const s=k.replace(/\d+$/,''),i=k.slice(s.length),[a,b]=SPATH[s].split('/');
+  try{const r=await fetch(`https://sports.core.api.espn.com/v2/sports/${a}/leagues/${b}/events/${i}/competitions/${i}/odds?lang=en&region=us&_=${Math.floor(Date.now()/2e4)}`);if(!r.ok)throw 0;
+   const o=((await r.json()).items||[]).find(x=>x.provider.id==='200');LIVE[k]=o?liveOdds(o):null}catch(e){LIVE[k]='err'}}));   /* never keep an old live price after a failed load */
+ liveAt=Date.now();if(V==='live')$('lv').innerHTML=liveCards()}
+function liveCards(){const ks=liveGames(S).filter(k=>gq({away:SCORES[k].tm[0],home:SCORES[k].tm[1]})),no=ks.filter(k=>LIVE[k]===null),show=ks.filter(k=>LIVE[k]!==null);
+ if(!ks.length)return `<p>No ${S} games are live right now${Q?' that match':''}. They appear here as soon as they start.</p>`;
+ const cell=(L,k,i)=>{const m=L&&L[k];if(!m)return `<div class="lv"><small>${L?'Off':'...'}</small></div>`;const x=1/dec(m[1]),y=1/dec(m[3]);return `<div class="lv"><b>${glab(k,i,m[i?2:0])}${am(m[i?3:1])}</b><small>${Math.round((i?y:x)/(x+y)*100)}%</small></div>`};
+ return (liveAt?`<p class="sub">Updated ${f(liveAt,{hour:'numeric',minute:'2-digit',second:'2-digit'})} ET.</p>`:'')+show.map(k=>{const R=SCORES[k],L=LIVE[k],g={away:R.tm[0],home:R.tm[1]};return `<section class="gm" style="${tc(g)}"><div class="gh"><span><span class="liv">LIVE</span> ${esc(R.detail)}</span><span>DraftKings</span></div><div class="gr hh"><span></span><span>${S==='NHL'?'Puck line':'Spread'}</span><span>Total</span><span>Winner</span></div>${R.tm.map((t,i)=>`<div class="gr"><div class="tm">${t.logo?`<img src="${esc(t.logo)}" alt="">`:''}<div><b>${esc(t.n)}</b><b class="lsc">${i?R.h:R.a}</b></div></div>${['sp','to','ml'].map(k=>cell(L==='err'?null:L,k,i)).join('')}</div>`).join('')}<div class="bp">${L==='err'?'Live odds did not load. Trying again in a few seconds.':''}</div></section>`}).join('')
+ +(no.length?`<p class="sub">No live odds from DraftKings for: ${no.map(k=>`${esc(SCORES[k].tm[0].n)} at ${esc(SCORES[k].tm[1].n)} (${SCORES[k].a} to ${SCORES[k].h})`).join(', ')}.</p>`:'')}
+const liveView=()=>chips(SP.map(s=>[s,s+`<small>${liveGames(s).length}</small>`]),S,'s')+`<h1>${S} live bets</h1><p class="sub">DraftKings' in-game odds, refreshed every 30 seconds. The percent is the market's chance with the sportsbook's cut removed. "Off" means betting is paused on that line. Live prices move fast, so check the number in your sportsbook before you bet.</p><div id="lv">${liveCards()}</div>`;
 function ladder(a){const[k,v]=a.split('|'),last=L.steps[L.steps.length-1];lmsg='';
  if(k==='style')L.style=v;else if(k==='skim')L.skim=+v;
  else if(k==='start'){if(!(L.start>=1))lmsg='Start with at least $1.';else if(!(L.goal>L.start))lmsg='The goal has to be higher than the start.';else{L.on=1;L.steps=[]}}
@@ -180,6 +197,7 @@ document.addEventListener('input',e=>{const i=e.target.id,v=+e.target.value;if(i
 function view(){const c=cur();
  if(V==='spread')return spreadView();
  if(V==='rent')return rentView();
+ if(V==='live')return liveView();
  if(V==='ladder'||V==='pladder'){if(V==='pladder'){if(L!==LP){LD=L;L=LP}}else if(L===LP)L=LD;return ladderView()}
  if(V==='home'){const tp=SP.map(s=>{let b=null;for(const k in D.S[s].par)D.S[s].par[k].forEach((p,i)=>{if(k>1&&(!b||p.f>b[0]))b=[p.f,s,k,i]});return b}).filter(Boolean);
   const gs=SP.flatMap(s=>D.S[s].games.map(g=>({s,g}))).filter(x=>day(x.g.t)===day(D.built)&&gq(x.g)).sort((a,b)=>new Date(a.g.t)-new Date(b.g.t));
@@ -196,22 +214,22 @@ function drag(e){const c=$('cg').getBoundingClientRect(),y=(c.bottom-e.clientY)/
 /* the panel itself stays put while its contents redraw, so it owns the drag */
 function wire(){const r=$('rg'),b=$('cp');if(!b)return;if(r)r.oninput=()=>{const p=cur().props[P],q=lines(p);const l=q[+r.value];if(l===LN)return;LN=l;const t=document.createElement('div');t.innerHTML=chart();$('cg').replaceWith(t.querySelector('#cg'));b.querySelector('.rs').replaceWith(t.querySelector('.rs'));r.setAttribute('aria-valuetext',l)};
  b.onpointerdown=e=>{if(!e.target.closest('#cg'))return;e.preventDefault();b.setPointerCapture(e.pointerId);b.onpointermove=drag;drag(e)};b.onpointerup=b.onpointercancel=()=>{b.onpointermove=null}}
-function render(){rid=0;for(const k in REG)delete REG[k];const t=V==='game'?'games':V==='player'?'props':V;$('nav').innerHTML=[['home','Tonight'],['games','Games'],['picks','Picks'],['ladder','Ladder'],['pladder','Parlay Ladder'],['spread','Prediction Spread'],['rent','Rent Play'],['props','Props'],['stats','Stats']].map(([k,l])=>`<button class="${k===t?'on':''}" data-v="${k}">${l}</button>`).join('')+`<button class="sl" data-sl="1">Slip${slip.length?' '+slip.length:''}</button>`;$('v').innerHTML=view();wire();renderSlip();const nb=$('nav'),on=nb.querySelector('.on');if(on&&nb.scrollWidth>nb.clientWidth)nb.scrollLeft=on.offsetLeft-(nb.clientWidth-on.offsetWidth)/2}
-$('ft').textContent=`Prices pulled ${when(D.built)} and do not update on their own. Check the price in your sportsbook before betting. Chance is the market's estimate with the sportsbook's cut removed, treating legs as independent. It is not a guarantee. Reasons are written from game logs and market prices. Sources: The Odds API, ESPN, nflmeta.org. 21+. Gambling problem? Call 1-800-GAMBLER.`;
+function render(){rid=0;for(const k in REG)delete REG[k];const t=V==='game'?'games':V==='player'?'props':V;$('nav').innerHTML=[['home','Tonight'],['live','Live'],['games','Games'],['picks','Picks'],['ladder','Ladder'],['pladder','Parlay Ladder'],['spread','Prediction Spread'],['rent','Rent Play'],['props','Props'],['stats','Stats']].map(([k,l])=>`<button class="${k===t?'on':''}" data-v="${k}">${l}</button>`).join('')+`<button class="sl" data-sl="1">Slip${slip.length?' '+slip.length:''}</button>`;$('v').innerHTML=view();wire();renderSlip();const nb=$('nav'),on=nb.querySelector('.on');if(on&&nb.scrollWidth>nb.clientWidth)nb.scrollLeft=on.offsetLeft-(nb.clientWidth-on.offsetWidth)/2}
+$('ft').textContent=`Prices pulled ${when(D.built)} and do not update on their own, except on the Live tab. Check the price in your sportsbook before betting. Chance is the market's estimate with the sportsbook's cut removed, treating legs as independent. It is not a guarantee. Reasons are written from game logs and market prices. Sources: The Odds API, ESPN, nflmeta.org. 21+. Gambling problem? Call 1-800-GAMBLER.`;
 const save=()=>{try{localStorage.setItem('pe3_'+D.date,JSON.stringify(slip))}catch(e){}};
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;let top=false;const key=Object.keys(d)[0],sel=key&&`[data-${key}="${CSS.escape(d[key])}"]`,dt=document.querySelector('details'),was=dt&&dt.open,sx=[...document.querySelectorAll('.chips,.scroll')].map(x=>x.scrollLeft);
- if(d.sl)open=!open;else if(d.go){[S,G]=d.go.split('|');V='game';top=true}else if(d.s)S=d.s;else if(d.v){V=d.v;open=false;top=true}else if(d.k)K=d.k==='td'?'td':+d.k;else if(d.st)ST=d.st;else if(d.g){G=d.g;V='game';top=true}else if(d.p!=null){top=V!=='player';P=+d.p;LN=null;V='player'}
+ if(d.sl)open=!open;else if(d.go){[S,G]=d.go.split('|');V='game';top=true}else if(d.s)S=d.s;else if(d.v){V=d.v;open=false;top=true;if(V==='live'&&!liveGames(S).length)S=SP.find(s=>liveGames(s).length)||S}else if(d.k)K=d.k==='td'?'td':+d.k;else if(d.st)ST=d.st;else if(d.g){G=d.g;V='game';top=true}else if(d.p!=null){top=V!=='player';P=+d.p;LN=null;V='player'}
  else if(d.bet){const r=REG[d.bet],i=slip.findIndex(x=>x.id===r.id);i<0?slip.push({...r}):slip.splice(i,1);save()}
  else if(d.par){const[s,k,i]=d.par.split('|'),p=D.S[s].par[k][i],bk=Object.keys(BK).find(x=>BK[x]===p.b);slip=p.legs.map(l=>({id:l.d+'|'+bk,desc:l.d,sub:l.tm,o:l.o,book:bk,g:l.g}));open=true;save()}
  else if(d.ld)ladder(d.ld);else if(d.x){slip.splice(+d.x,1);save()}else if(d.clr){slip=[];open=false;save()}else return;
- render();if(top)scrollTo(0,0);else{document.querySelectorAll('.chips,.scroll').forEach((x,i)=>x.scrollLeft=sx[i]||0);const n=document.querySelector('details');if(n&&was)n.open=true}const n=sel&&document.querySelector(sel);if(n)n.focus({preventScroll:true})});
+ render();loadLive();if(top)scrollTo(0,0);else{document.querySelectorAll('.chips,.scroll').forEach((x,i)=>x.scrollLeft=sx[i]||0);const n=document.querySelector('details');if(n&&was)n.open=true}const n=sel&&document.querySelector(sel);if(n)n.focus({preventScroll:true})});
 $('q').oninput=e=>{Q=e.target.value.trim().toLowerCase();if(V==='picks'||V==='player'||V==='ladder'||V==='pladder'||V==='spread'||V==='rent')V='props';render()};
 setInterval(()=>document.querySelectorAll('[data-t]').forEach(x=>x.textContent=until(x.dataset.t)),30000);
 const h=location.hash.slice(1).split('-');
-if(D.S[h[0]]){S=h[0];if(['home','games','picks','ladder','pladder','spread','rent','props','stats'].includes(h[1]))V=h[1];if(+h[2]||h[2]==='td')K=+h[2]||'td';if(h[1]==='player'&&cur().props.length){P=Math.max(0,cur().props.findIndex(p=>p.s==='Points'));V='player'}}
+if(D.S[h[0]]){S=h[0];if(['home','live','games','picks','ladder','pladder','spread','rent','props','stats'].includes(h[1]))V=h[1];if(+h[2]||h[2]==='td')K=+h[2]||'td';if(h[1]==='player'&&cur().props.length){P=Math.max(0,cur().props.findIndex(p=>p.s==='Points'));V='player'}}
 render();
 
 setInterval(()=>{if(prune()){if(V==='game'&&!game(G))V='games';if(V==='player'&&!cur().props[P])V='props';render()}},60000);
 
-loadScores();setInterval(loadScores,60000);
+loadScores();setInterval(loadScores,60000);setInterval(loadLive,30000);document.addEventListener('visibilitychange',loadLive);
 </script></body></html>
