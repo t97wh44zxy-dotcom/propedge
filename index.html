@@ -47,7 +47,7 @@ footer{color:var(--mut);font-size:14px;margin-top:40px;max-width:75ch}
 .ps{display:grid;grid-template-columns:90px minmax(0,1.6fr) 1fr 1fr 1.3fr;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--ln)}
 .ps.hd{color:var(--mut);font-size:13px;padding-top:0}.ps .t{font:700 20px var(--num)}.ps .w{display:flex;flex-direction:column;gap:4px;font-weight:600}.ps .w span{display:flex;align-items:center;gap:8px}.ps .w img{width:26px;height:26px;padding:3px;object-fit:contain;background:#ddd6e3;border-radius:50%}
 .ps b.n{font:700 22px var(--num)}.ps small{display:block;color:var(--mut)}
-.lv{background:var(--pan2);border-radius:8px;min-height:48px;padding:5px 6px;text-align:center;line-height:1.15}.lv b{display:block;font:700 19px/1.1 var(--num)}.lv small{font-size:13px;color:var(--mut)}.lsc{font:700 26px/1 var(--num)!important}.gm .gh .liv{color:#ff9d9d}
+.lv{background:var(--pan2);border-radius:8px;min-height:48px;padding:5px 6px;text-align:center;line-height:1.15}.lv b{display:block;font:700 19px/1.1 var(--num)}.lv small{font-size:13px;color:var(--mut)}.lsc{font:700 26px/1 var(--num)!important}.gm .gh .liv{color:#ff9d9d}.gr.p2 .lv{display:grid;align-content:center}.gr.p2{grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,112px))}.gm .back{margin:0 16px 14px}.gm .chips{margin:0 16px 8px}
 @media(max-width:700px){.ps{grid-template-columns:1fr 1fr 1fr;gap:8px}.ps .t,.ps .w{grid-column:1/-1}.ps.hd{display:none}.ps .t{font-size:16px}}
 @media(max-width:760px){nav{overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}#nav button{flex:0 0 auto;min-width:54px;padding:0 10px;white-space:nowrap}}
 </style></head><body>
@@ -172,17 +172,41 @@ async function loadScores(){const d=new Date(Date.now()-5*36e5).toLocaleDateStri
 const LIVE={};let liveAt=0;const liveGames=s=>Object.keys(SCORES).filter(k=>SCORES[k].state==='in'&&k.replace(/\d+$/,'')===s);
 function liveOdds(o){const a=o.awayTeamOdds||{},h=o.homeTeamOdds||{},r={},put=(k,l,x,m,y)=>{if(l!=null&&x&&y)r[k]=[l,x,m,y]};
  put('sp',o.spread==null?null:-o.spread,a.spreadOdds,o.spread,h.spreadOdds);put('to',o.overUnder,o.overOdds,o.overUnder,o.underOdds);put('ml',0,a.moneyLine,0,h.moneyLine);return r}
+/* Live player props (owner asked 2026-12-27), same feed. Loaded only for the opened game (LG): one game is up to 1,000 prices.
+   Two prices on one player, stat and line are Over then Under: the feed has no labels, order checked against The Odds API. Milestones (alt lines) are left out. */
+const PROPS={},WHO={};let LG=null,LT='';const refId=x=>x.athlete.$ref.match(/athletes\/(\d+)/)[1];
+function liveProps(items,who){const m={},out=[];
+ for(const x of items){if(!x.athlete)continue;const ln=((x.current||{}).target||{}).value,v=((x.odds||{}).american||{}).value,i=refId(x),t=x.type.name;(m[i+'|'+t+'|'+ln]??={i,t:t.replace(/ \(incl\. overtime\)/,'').replace(/^Total /,''),ln,o:[]}).o.push(v==='EVEN'?100:+v)}
+ for(const k in m){const q=m[k],w=who[q.i];if(!w||w.out||!q.o.every(o=>Math.abs(o)>=100))continue;
+  if(q.o.length===2&&q.ln!=null)out.push({...q,...w,m:[q.ln,q.o[0],q.ln,q.o[1]]});else if(q.o.length===1&&/^(Anytime|Next) .*scorer$/i.test(q.t))out.push({...q,...w})}
+ return out.sort((a,b)=>a.m&&b.m?b.ln-a.ln:dec(a.o[0])-dec(b.o[0]))}
+async function loadProps(){const k=LG;if(!k||!liveGames(S).includes(k))return;const i=k.slice(S.length),[a,b]=SPATH[S].split('/'),get=async u=>{const r=await fetch(u);if(r.status===404&&/propBets/.test(u))return{};if(!r.ok)throw 0;return r.json()};   /* 404 = no props posted right now */
+ try{const url=n=>`https://sports.core.api.espn.com/v2/sports/${a}/leagues/${b}/events/${i}/competitions/${i}/odds/200/propBets?lang=en&region=us&limit=1000&page=${n}&_=${Math.floor(Date.now()/2e4)}`;
+  const [j,s]=await Promise.all([get(url(1)),WHO[k]?null:get(`https://site.web.api.espn.com/apis/site/v2/sports/${a}/${b}/summary?event=${i}`)]),it=j.items||[];
+  for(let n=2;n<=(j.pageCount||1);n++)it.push(...((await get(url(n))).items||[]));
+  if(s){const w={};for(const t of (s.boxscore||{}).players||[])for(const g of t.statistics||[])for(const x of g.athletes||[])w[x.athlete.id]={n:x.athlete.displayName,tm:t.team.abbreviation};
+   for(const t of s.injuries||[])for(const x of t.injuries||[])if(x.status==='Out'&&x.athlete)w[x.athlete.id]={n:x.athlete.displayName,out:1};WHO[k]=w}
+  const w=WHO[k],no={};it.forEach(x=>{if(x.athlete&&!w[refId(x)])no[refId(x)]=x.athlete.$ref});   /* football box scores skip players with no stats yet */
+  await Promise.all(Object.keys(no).map(async q=>{try{w[q]={n:(await get(no[q].replace('http:','https:'))).displayName,tm:''}}catch(e){}}));
+  PROPS[k]=liveProps(it,w)}catch(e){PROPS[k]='err'}}
 async function loadLive(){if(V!=='live'||document.hidden)return;
- await Promise.all(liveGames(S).map(async k=>{const s=k.replace(/\d+$/,''),i=k.slice(s.length),[a,b]=SPATH[s].split('/');
+ await Promise.all([loadProps(),...liveGames(S).map(async k=>{const s=k.replace(/\d+$/,''),i=k.slice(s.length),[a,b]=SPATH[s].split('/');
   try{const r=await fetch(`https://sports.core.api.espn.com/v2/sports/${a}/leagues/${b}/events/${i}/competitions/${i}/odds?lang=en&region=us&_=${Math.floor(Date.now()/2e4)}`);if(!r.ok)throw 0;
-   const o=((await r.json()).items||[]).find(x=>x.provider.id==='200');LIVE[k]=o?liveOdds(o):null}catch(e){LIVE[k]='err'}}));   /* never keep an old live price after a failed load */
- liveAt=Date.now();if(V==='live')$('lv').innerHTML=liveCards()}
-function liveCards(){const ks=liveGames(S).filter(k=>gq({away:SCORES[k].tm[0],home:SCORES[k].tm[1]})),no=ks.filter(k=>LIVE[k]===null),show=ks.filter(k=>LIVE[k]!==null);
+   const o=((await r.json()).items||[]).find(x=>x.provider.id==='200');LIVE[k]=o?liveOdds(o):null}catch(e){LIVE[k]='err'}})]);   /* never keep an old live price after a failed load */
+ liveAt=Date.now();if(V!=='live')return;
+ const c=$('lv').querySelector('.chips'),x=c&&c.scrollLeft,e=document.activeElement,d=$('lv').contains(e)&&e.dataset,q=d&&(d.lp?`[data-lp="${d.lp}"]`:d.lt&&`[data-lt="${CSS.escape(d.lt)}"]`);
+ $('lv').innerHTML=liveCards();const c2=$('lv').querySelector('.chips'),e2=q&&$('lv').querySelector(q);if(c2&&x)c2.scrollLeft=x;if(e2)e2.focus({preventScroll:true})}
+const lprice=(m,k,i)=>{const x=1/dec(m[1]),y=1/dec(m[3]);return `<div class="lv"><b>${glab(k,i,m[i?2:0])}${am(m[i?3:1])}</b><small>${Math.round((i?y:x)/(x+y)*100)}%</small></div>`};
+function propList(k){const P=PROPS[k];if(!P)return '<div class="bp">Loading player props...</div>';if(P==='err')return '<div class="bp">Player props did not load. Trying again in a few seconds.</div>';
+ if(!P.length)return '<div class="bp">DraftKings has no live player props for this game right now.</div>';
+ const all=new Set(P.map(p=>p.t)),top=['Points','Passing Yards','Anytime Goalscorer'].find(x=>all.has(x)),ts=[...all].sort((a,b)=>(b===top)-(a===top)||a.length-b.length),t=all.has(LT)?LT:ts[0],ps=P.filter(p=>p.t===t);
+ return chips(ts.map(x=>[x,esc(x)]),esc(t),'lt')+`<div class="gr hh p2"><span></span>${ps[0].m?'<span>Over</span><span>Under</span>':'<span></span><span>Yes</span>'}</div>`+ps.map(p=>`<div class="gr p2"><div class="tm"><div><b>${esc(p.n)}</b><small>${esc(p.tm)}</small></div></div>${p.m?lprice(p.m,'to',0)+lprice(p.m,'to',1):`<span></span><div class="lv"><b>${am(p.o[0])}</b></div>`}</div>`).join('')+'<div class="bp"></div>'}
+function liveCards(){const ks=liveGames(S).filter(k=>gq({away:SCORES[k].tm[0],home:SCORES[k].tm[1]})),no=ks.filter(k=>LIVE[k]===null&&/^NCAA/.test(S)),show=ks.filter(k=>!no.includes(k));   /* pro games keep their card: props can be up while game odds are paused */
  if(!ks.length)return `<p>No ${S} games are live right now${Q?' that match':''}. They appear here as soon as they start.</p>`;
- const cell=(L,k,i)=>{const m=L&&L[k];if(!m)return `<div class="lv"><small>${L?'Off':'...'}</small></div>`;const x=1/dec(m[1]),y=1/dec(m[3]);return `<div class="lv"><b>${glab(k,i,m[i?2:0])}${am(m[i?3:1])}</b><small>${Math.round((i?y:x)/(x+y)*100)}%</small></div>`};
- return (liveAt?`<p class="sub">Updated ${f(liveAt,{hour:'numeric',minute:'2-digit',second:'2-digit'})} ET.</p>`:'')+show.map(k=>{const R=SCORES[k],L=LIVE[k],g={away:R.tm[0],home:R.tm[1]};return `<section class="gm" style="${tc(g)}"><div class="gh"><span><span class="liv">LIVE</span> ${esc(R.detail)}</span><span>DraftKings</span></div><div class="gr hh"><span></span><span>${S==='NHL'?'Puck line':'Spread'}</span><span>Total</span><span>Winner</span></div>${R.tm.map((t,i)=>`<div class="gr"><div class="tm">${t.logo?`<img src="${esc(t.logo)}" alt="">`:''}<div><b>${esc(t.n)}</b><b class="lsc">${i?R.h:R.a}</b></div></div>${['sp','to','ml'].map(k=>cell(L==='err'?null:L,k,i)).join('')}</div>`).join('')}<div class="bp">${L==='err'?'Live odds did not load. Trying again in a few seconds.':''}</div></section>`}).join('')
+ const cell=(L,k,i)=>{const m=L&&L[k];return m?lprice(m,k,i):`<div class="lv"><small>${L?'Off':'...'}</small></div>`};
+ return (liveAt?`<p class="sub">Updated ${f(liveAt,{hour:'numeric',minute:'2-digit',second:'2-digit'})} ET.</p>`:'')+show.map(k=>{const R=SCORES[k],L=LIVE[k],g={away:R.tm[0],home:R.tm[1]};return `<section class="gm" style="${tc(g)}"><div class="gh"><span><span class="liv">LIVE</span> ${esc(R.detail)}</span><span>DraftKings</span></div><div class="gr hh"><span></span><span>${S==='NHL'?'Puck line':'Spread'}</span><span>Total</span><span>Winner</span></div>${R.tm.map((t,i)=>`<div class="gr"><div class="tm">${t.logo?`<img src="${esc(t.logo)}" alt="">`:''}<div><b>${esc(t.n)}</b><b class="lsc">${i?R.h:R.a}</b></div></div>${['sp','to','ml'].map(k=>cell(L==='err'?null:L===null?{}:L,k,i)).join('')}</div>`).join('')}<div class="bp">${L==='err'?'Live odds did not load. Trying again in a few seconds.':''}</div><button class="back" data-lp="${k}" aria-expanded="${LG===k}">${LG===k?'Hide':'Show'} player props</button>${LG===k?propList(k):''}</section>`}).join('')
  +(no.length?`<p class="sub">No live odds from DraftKings for: ${no.map(k=>`${esc(SCORES[k].tm[0].n)} at ${esc(SCORES[k].tm[1].n)} (${SCORES[k].a} to ${SCORES[k].h})`).join(', ')}.</p>`:'')}
-const liveView=()=>chips(SP.map(s=>[s,s+`<small>${liveGames(s).length}</small>`]),S,'s')+`<h1>${S} live bets</h1><p class="sub">DraftKings' in-game odds, refreshed every 30 seconds. The percent is the market's chance with the sportsbook's cut removed. "Off" means betting is paused on that line. Live prices move fast, so check the number in your sportsbook before you bet.</p><div id="lv">${liveCards()}</div>`;
+const liveView=()=>chips(SP.map(s=>[s,s+`<small>${liveGames(s).length}</small>`]),S,'s')+`<h1>${S} live bets</h1><p class="sub">DraftKings' in-game odds, refreshed every 30 seconds. Open a game's player props with the button under it. The percent is the market's chance with the sportsbook's cut removed. "Off" means betting is paused on that line. Live prices move fast, so check the number in your sportsbook before you bet.</p><div id="lv">${liveCards()}</div>`;
 function ladder(a){const[k,v]=a.split('|'),last=L.steps[L.steps.length-1];lmsg='';
  if(k==='style')L.style=v;else if(k==='skim')L.skim=+v;
  else if(k==='start'){if(!(L.start>=1))lmsg='Start with at least $1.';else if(!(L.goal>L.start))lmsg='The goal has to be higher than the start.';else{L.on=1;L.steps=[]}}
@@ -221,7 +245,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  if(d.sl)open=!open;else if(d.go){[S,G]=d.go.split('|');V='game';top=true}else if(d.s)S=d.s;else if(d.v){V=d.v;open=false;top=true;if(V==='live'&&!liveGames(S).length)S=SP.find(s=>liveGames(s).length)||S}else if(d.k)K=d.k==='td'?'td':+d.k;else if(d.st)ST=d.st;else if(d.g){G=d.g;V='game';top=true}else if(d.p!=null){top=V!=='player';P=+d.p;LN=null;V='player'}
  else if(d.bet){const r=REG[d.bet],i=slip.findIndex(x=>x.id===r.id);i<0?slip.push({...r}):slip.splice(i,1);save()}
  else if(d.par){const[s,k,i]=d.par.split('|'),p=D.S[s].par[k][i],bk=Object.keys(BK).find(x=>BK[x]===p.b);slip=p.legs.map(l=>({id:l.d+'|'+bk,desc:l.d,sub:l.tm,o:l.o,book:bk,g:l.g}));open=true;save()}
- else if(d.ld)ladder(d.ld);else if(d.x){slip.splice(+d.x,1);save()}else if(d.clr){slip=[];open=false;save()}else return;
+ else if(d.lp){LG=LG===d.lp?null:d.lp;delete PROPS[d.lp]}else if(d.lt)LT=d.lt;else if(d.ld)ladder(d.ld);else if(d.x){slip.splice(+d.x,1);save()}else if(d.clr){slip=[];open=false;save()}else return;
  render();loadLive();if(top)scrollTo(0,0);else{document.querySelectorAll('.chips,.scroll').forEach((x,i)=>x.scrollLeft=sx[i]||0);const n=document.querySelector('details');if(n&&was)n.open=true}const n=sel&&document.querySelector(sel);if(n)n.focus({preventScroll:true})});
 $('q').oninput=e=>{Q=e.target.value.trim().toLowerCase();if(V==='picks'||V==='player'||V==='ladder'||V==='pladder'||V==='spread'||V==='rent')V='props';render()};
 setInterval(()=>document.querySelectorAll('[data-t]').forEach(x=>x.textContent=until(x.dataset.t)),30000);
